@@ -33,7 +33,11 @@ each('a wall makes it fall, gently, and a push catches it', id => {
   play.push(l, 0, -1); l.warm = 0
   for (let t = 0; l.state !== 'falling' && t < 5; t += STEP) play.step()
   assert.equal(l.state, 'falling'); assert.deepEqual(play.read().map(n => n.type), ['push', 'wall'])
-  const y = l.y, { t, fast } = land(play, l)
+  // Even a push straight at the wall it has just hit, which is what a tap on the far wall is.
+  const y = l.y, caught = new Play(), c = caught.light(id); Object.assign(c, structuredClone(l)); caught.push(c, 0, -1)
+  for (let i = 0; i < 180; i++) caught.step()
+  assert.equal(c.state, 'floating'); assert.ok(c.y > y + 0.5 && c.z > l.z + 0.5, `caught at ${c.y.toFixed(1)} m`)
+  const { t, fast } = land(play, l)
   assert.ok(t > y / 0.35 && t < y / SHAPES[id].sink * 0.75, `${t.toFixed(1)} s from ${y.toFixed(1)} m`)
   assert.ok(fast > -0.35, `${fast.toFixed(2)} m/s`)
   Object.assign(l, { y: 2, state: 'falling' }); play.push(l, 0, 0.5)

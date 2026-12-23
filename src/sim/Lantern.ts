@@ -17,6 +17,8 @@ const FALL = 0.3
 /** How fast the hardest push is, and how soon the air gets hold of it. */
 const PUSH = 1.5
 const GRIP = 1.8
+/** How much of a push goes away from the wall when you catch a lantern. */
+const CATCH = 0.4
 /** Touching a wall more slowly than this only stops it. */
 const BRUSH = 0.15
 /** How far lanterns keep from you, and from the one being made. */
@@ -32,6 +34,8 @@ export interface Lantern extends Spot {
   since: number
   u: number; v: number; w: number
   warm: number
+  /** Points away from the last thing it hit. */
+  off: { x: number; z: number }
   /** Which way it faces, and how fast it's turning. */
   turn: number; spin: number
   was: Spot & { turn: number }
@@ -49,7 +53,7 @@ export class Play {
 
   /** Lights a lantern on the floor, and it floats up. */
   light(shape: ShapeId, { x, z } = START) {
-    const l: Lantern = { shape, state: 'floating', since: 0, x, y: FOOT, z, u: 0, v: 0, w: 0, warm: LIT, turn: 0, spin: 0.25, was: { x, y: FOOT, z, turn: 0 } }
+    const l: Lantern = { shape, state: 'floating', since: 0, x, y: FOOT, z, u: 0, v: 0, w: 0, warm: LIT, off: { x: 0, z: 0 }, turn: 0, spin: 0.25, was: { x, y: FOOT, z, turn: 0 } }
     this.lanterns.push(l)
     return l
   }
@@ -62,8 +66,9 @@ export class Play {
   }
   clear() { this.lanterns = [] }
 
-  /** Sends it along (x, z), which is at most 1 long, and lifts it. */
+  /** Sends it along (x, z), which is at most 1 long, and lifts it. Catching one that's falling brings it away from the wall, or it would only hit it again. */
   push(l: Lantern, x: number, z: number) {
+    if (l.state === 'falling') { const short = Math.max(0, CATCH - x * l.off.x - z * l.off.z); x += l.off.x * short; z += l.off.z * short }
     l.warm = Math.min(LIT, l.warm + 1)
     l.u += x * PUSH; l.w += z * PUSH
     l.spin = clamp(l.spin + (x - z) * 0.5, -0.9, 0.9)
@@ -112,7 +117,7 @@ export class Play {
     const stop = (at: 'x' | 'z', way: 'u' | 'w', to: number, out: number) => {
       l[at] = to
       const into = -l[way] * out
-      if (into > 0) { hit = Math.max(hit, into); l[way] = into * 0.3 * out }
+      if (into > 0) { if (into > hit) l.off = at === 'x' ? { x: out, z: 0 } : { x: 0, z: out }; hit = Math.max(hit, into); l[way] = into * 0.3 * out }
     }
     const walls = () => {
       const x = HALL.long / 2 - SIZE, z = HALL.wide / 2 - SIZE
