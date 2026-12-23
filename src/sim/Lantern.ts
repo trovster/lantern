@@ -21,8 +21,17 @@ const GRIP = 1.8
 const CATCH = 0.4
 /** Touching a wall more slowly than this only stops it. */
 const BRUSH = 0.15
-/** How far lanterns keep from you, and from the one being made. */
+/** How far lanterns keep from you. */
 const ROOM = 1.1
+/** Seconds from a flat sheet to a lit lantern. */
+export const BUILD = 4.4
+/** Where lanterns are made: this far round the sheet, and up to this high. */
+export const BED = { round: 1, high: 1.5 }
+/** How fast one drifts out of the way of the sheet, in metres a second. */
+const ASIDE = 0.7
+/** Lanterns nearer than this drift apart before they can touch. */
+const APART = 0.8
+const fromBed = ({ x, z }: { x: number; z: number }) => Math.hypot(x - START.x, z - START.z)
 
 export interface Spot { x: number; y: number; z: number }
 /** floating → resting on the floor, or off a wall: floating → falling → resting. A push sets it floating again from any of them. */
@@ -65,6 +74,8 @@ export class Play {
     return out
   }
   clear() { this.lanterns = [] }
+  /** Whether a new lantern can be built without one in the way. */
+  get free() { return !this.lanterns.some(l => l.y < BED.high && fromBed(l) < BED.round) }
 
   /** Sends it along (x, z), which is at most 1 long, and lifts it. Catching one that's falling brings it away from the wall, or it would only hit it again. */
   push(l: Lantern, x: number, z: number) {
@@ -76,30 +87,57 @@ export class Play {
   }
   private go(l: Lantern, state: State) { l.state = state; l.since = 0 }
 
-  /** `clear` is where lanterns keep away from: you, and the one being made. */
-  step(clear: Spot[] = [], dt = STEP) {
-    for (const l of this.lanterns) this.move(l, clear, dt)
-    // Two that meet push each other apart.
-    this.lanterns.forEach((a, i) => {
-      for (const b of this.lanterns.slice(i + 1)) {
+  /** `clear` is where lanterns keep away from: you. While one is being made, they keep out of its way too. */
+  step(clear: Spot[] = [], making = false, dt = STEP) {
+    for (const l of this.lanterns) this.move(l, clear, making, dt)
+    const pairs = this.lanterns.flatMap((a, i) => this.lanterns.slice(i + 1).map((b, j) => [a, b, (i + j) * 2.4] as const))
+    // Two that come close drift apart, to the side. One straight above another has to pick a side.
+    for (const [a, b, turn] of pairs) {
+      const x = b.x - a.x, z = b.z - a.z, flat = Math.hypot(x, z), d = Math.hypot(x, b.y - a.y, z)
+      if (d >= APART || (a.state === 'resting' && b.state === 'resting')) continue
+      const push = (APART - d) * 3 * dt, px = (flat > 0.02 ? x / flat : Math.cos(turn)) * push, pz = (flat > 0.02 ? z / flat : Math.sin(turn)) * push
+      a.u -= px; a.w -= pz; b.u += px; b.w += pz
+    }
+    // Two that meet push each other apart. A few goes, because that can push them into a wall, or a third.
+    for (let go = 0; go < 8; go++) {
+      for (const [a, b, turn] of pairs) {
         const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z, d = Math.hypot(x, y, z)
         if (d >= SIZE * 2) continue
-        const n = d > 1e-6 ? [x / d, z / d] as const : [1, 0] as const, into = (a.u - b.u) * n[0] + (a.w - b.w) * n[1], apart = (SIZE * 2 - d) / 2
-        a.x -= n[0] * apart; a.z -= n[1] * apart; b.x += n[0] * apart; b.z += n[1] * apart
-        if (into > 0) { a.u -= n[0] * into * 0.8; a.w -= n[1] * into * 0.8; b.u += n[0] * into * 0.8; b.w += n[1] * into * 0.8 }
+        const [nx, ny, nz] = d > 1e-6 ? [x / d, y / d, z / d] : [Math.cos(turn), 0, Math.sin(turn)], into = (a.u - b.u) * nx + (a.v - b.v) * ny + (a.w - b.w) * nz, apart = (SIZE * 2 - d) / 2
+        a.x -= nx * apart; a.y -= ny * apart; a.z -= nz * apart; b.x += nx * apart; b.y += ny * apart; b.z += nz * apart
+        if (into > 0) { const k = into * 0.8; a.u -= nx * k; a.v -= ny * k; a.w -= nz * k; b.u += nx * k; b.v += ny * k; b.w += nz * k }
         if (into > BRUSH) this.tell('nudge', a, clamp(into, 0.2, 1))
-        this.inside(a); this.inside(b)
       }
-    })
+      for (const l of this.lanterns) {
+        if (making) this.keepOut(l)
+        l.y = Math.min(l.y, HALL.rafters - FOOT - 0.1)
+        this.inside(l)
+      }
+    }
   }
-  private move(l: Lantern, clear: Spot[], dt: number) {
+  /** While one is being made, nothing else comes into its space, from the side or from above. */
+  private keepOut(l: Lantern) {
+    const d = fromBed(l)
+    if (d >= BED.round || l.y >= BED.high) return
+    if (fromBed(l.was) >= BED.round) {
+      const k = (BED.round + 1e-6) / (d || 1)
+      l.x = START.x + (l.x - START.x) * k; l.z = START.z + (l.z - START.z) * k
+    } else if (l.was.y >= BED.high) { l.y = BED.high; l.v = Math.max(0, l.v) }
+  }
+  private move(l: Lantern, clear: Spot[], making: boolean, dt: number) {
     const { climb, sink, drag } = SHAPES[l.shape]
     l.was = { x: l.x, y: l.y, z: l.z, turn: l.turn }
     l.since += dt
     l.warm *= Math.exp(-dt / FADE)
     l.v += (climb * l.warm - (l.state === 'falling' ? FALL : sink) - l.v) * GRIP * dt
     const slow = Math.exp(-(l.state === 'resting' ? 6 : drag) * dt)
-    l.u *= slow; l.w *= slow; l.spin *= Math.exp(-(l.state === 'resting' ? 3 : 0.12) * dt)
+    l.u *= slow; l.w *= slow
+    if (making && l.y < BED.high + 0.6 && fromBed(l) < BED.round + 0.05) {
+      // One that's right in the middle goes the way it faces.
+      const d = fromBed(l), x = d > 0.02 ? (l.x - START.x) / d : Math.cos(l.turn), z = d > 0.02 ? (l.z - START.z) / d : Math.sin(l.turn), more = Math.max(0, ASIDE - l.u * x - l.w * z) * Math.min(1, 20 * dt)
+      l.u += x * more; l.w += z * more
+    }
+    l.spin *= Math.exp(-(l.state === 'resting' ? 3 : 0.12) * dt)
     l.x += l.u * dt; l.y += l.v * dt; l.z += l.w * dt; l.turn += l.spin * dt
     // From side to side, like a dropped sheet.
     if (l.state === 'falling') { l.x += Math.cos(l.since * 2.6) * 0.3 * dt; l.z += Math.sin(l.since * 2.1) * 0.2 * dt }

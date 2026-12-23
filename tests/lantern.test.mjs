@@ -4,7 +4,7 @@ import { modules } from './harness.mjs'
 
 const { server, result: [L, H, S, N] } = await modules(['sim/Lantern', 'sim/Hall', 'sim/Shapes', 'sim/Noise'])
 after(() => server.close())
-const { Play, STEP, MOST, SIZE, FOOT } = L, { HALL, SOLIDS, START } = H, { SHAPES, SHAPE_IDS } = S
+const { Play, STEP, MOST, SIZE, FOOT, BUILD, BED } = L, { HALL, SOLIDS, START } = H, { SHAPES, SHAPE_IDS } = S
 const each = (name, run) => { for (const id of SHAPE_IDS) test(`${name}: ${id}`, () => run(id)) }
 /** Runs until it's resting. */
 const land = (play, l, most = 120) => { let t = 0, top = 0, fast = 0; do { play.step(); t += STEP; top = Math.max(top, l.y); fast = Math.min(fast, l.v) } while (l.state !== 'resting' && t < most); return { t, top, fast } }
@@ -73,8 +73,40 @@ test('twelve lanterns tapped at random for ten minutes stay in the hall and out 
 test('lanterns make way for the one being made', () => {
   const play = new Play(), l = play.light('box', START)
   Object.assign(l, { warm: 0, state: 'resting' })
-  for (let i = 0; i < 240; i++) play.step([{ x: START.x, y: 0.6, z: START.z }])
+  for (let i = 0; i < 240; i++) play.step([], true)
   assert.ok(Math.hypot(l.x - START.x, l.z - START.z) > 0.9)
+})
+test('made as fast as the game allows, no two overlap, and none is in the way of the next', () => {
+  for (const id of SHAPE_IDS) {
+    const play = new Play()
+    let time = 0
+    const step = making => {
+      play.step([], making); time += STEP
+      play.lanterns.forEach((a, i) => {
+        for (const b of play.lanterns.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > SIZE * 2 - 0.02, `${id}: overlap at ${time.toFixed(1)} s, ${Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z).toFixed(2)} m apart`)
+      })
+    }
+    const inBed = l => l.y < BED.high - 1e-3 && Math.hypot(l.x - START.x, l.z - START.z) < BED.round - 1e-3
+    for (let n = 0; n < MOST + 3; n++) {
+      // Build is pressed at once, and waits for the last one to drift aside.
+      let waited = 0
+      while (!play.free) { step(true); assert.ok((waited += STEP) < 4, `${id}: still in the way of number ${n + 1}`) }
+      play.room()
+      for (let t = 0; t < BUILD; t += STEP) { step(true); assert.ok(!play.lanterns.some(inBed), `${id}: in the way while number ${n + 1} is built`) }
+      play.light(id)
+    }
+    assert.equal(play.lanterns.length, MOST)
+    for (let i = 0; i < 90 / STEP; i++) step(false)
+  }
+})
+test('one that has come to rest where the next is made drifts aside, without jumping', () => {
+  const play = new Play(), l = play.light('box')
+  Object.assign(l, { warm: 0, state: 'resting' })
+  for (let t = 0; !play.free; t += STEP) {
+    const { x, z } = l
+    play.step([], true)
+    assert.ok(Math.hypot(l.x - x, l.z - z) < 0.02 && t < 4, `${t.toFixed(1)} s`)
+  }
 })
 test('a thirteenth takes the place of the one that has rested longest, or the oldest', () => {
   const play = new Play()

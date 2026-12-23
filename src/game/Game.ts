@@ -1,6 +1,6 @@
 import { NoToneMapping, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import { EYE, START } from '../sim/Hall.ts'
-import { FOOT, MOST, Play, SIZE, STEP } from '../sim/Lantern.ts'
+import { BUILD, FOOT, MOST, Play, SIZE, STEP } from '../sim/Lantern.ts'
 import type { Lantern } from '../sim/Lantern.ts'
 import { clamp, lerp, smooth } from '../sim/Noise.ts'
 import { SHAPES, SHAPE_IDS, SHEET } from '../sim/Shapes.ts'
@@ -10,7 +10,7 @@ import type { Glow } from './HallView.ts'
 import { Haptics } from './Haptics.ts'
 import { Input } from './Input.ts'
 import type { Spot } from './Input.ts'
-import { BUILD, LanternView, portraits } from './LanternView.ts'
+import { LanternView, portraits } from './LanternView.ts'
 import { PAPERS, PAPER_IDS, sheet } from './Papers.ts'
 import type { PaperId } from './Papers.ts'
 import { Sound, readMuted, saveMuted } from './Sound.ts'
@@ -203,10 +203,12 @@ export class Game {
     const out = this.play.room()
     if (out) this.remove(out)
     this.go('building', true)
-    this.sound?.roll()
   }
   private building(dt: number) {
+    // The sheet waits until the last lantern is out of the way.
+    if (!this.built && !this.play.free) { this.making!.build(0, this.calm.matches ? 0 : this.clock); return }
     const before = this.built / BUILD, now = Math.min(1, (this.built += dt) / BUILD), at = (t: number) => before < t && now >= t
+    if (!before) this.sound?.roll()
     this.making!.build(now, this.calm.matches ? 0 : this.clock, smooth(0, 1, this.flat))
     if (at(0.52)) this.sound?.form()
     if (at(0.74)) this.sound?.crease()
@@ -370,8 +372,8 @@ export class Game {
     this.accumulator += dt
     const making = this.state === 'making' || this.state === 'building', eye = this.shot?.eye
     // Lanterns keep off the mat while you're using it, and out of your face the rest of the time.
-    const clear = making ? [{ x: START.x, y: 0.6, z: START.z }] : eye ? [eye] : []
-    while (this.accumulator >= STEP) { this.accumulator -= STEP; this.play.step(clear) }
+    const clear = !making && eye ? [eye] : []
+    while (this.accumulator >= STEP) { this.accumulator -= STEP; this.play.step(clear, making) }
     this.sounds(); this.sound?.update()
     this.quiet += dt
     this.root.classList.toggle('quiet', this.state === 'playing' && this.quiet > QUIET)
@@ -400,6 +402,8 @@ export class Game {
       view.move(play.between(l, t), { u: l.u, w: l.w, falling: l.state === 'falling' ? l.since : 0, resting: l.state === 'resting' }, this.clock, dt)
       view.shine(); glow(view)
     }
+    // A new sheet only shows once the last lantern is out of its way, and then it grows into place.
+    if (this.making) { const { scale } = this.making.root; scale.setScalar(this.play.free ? Math.min(1, scale.x + dt * 4) : 0.001) }
     if (this.making) { if (this.state === 'making') this.making.build(0, this.calm.matches ? 0 : this.clock, smooth(0, 1, this.flat)); this.making.pulse *= Math.exp(-3.2 * dt); this.making.shine(); glow(this.making) }
     for (const out of this.leaving) {
       const { view } = out, left = 1 - (out.time += dt) / LEAVE

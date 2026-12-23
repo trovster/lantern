@@ -19,7 +19,7 @@ A lantern goes away from where you touch it, so tap its left side and it goes ri
 | Pause / take a screenshot | Buttons, top right | Buttons, top right | P or Escape / C |
 | Mute | Button, top left | Button, top left | M |
 
-The arrow keys push the last lantern you touched or chose: ↑ sends it away from you and ↓ brings it back. A thirteenth lantern takes the place of the one that has rested longest. To put them all out, pause.
+The arrow keys push the last lantern you touched or chose: ↑ sends it away from you and ↓ brings it back. Lanterns drift apart rather than touch, and the one you've just lit moves aside before the next is built. A thirteenth lantern takes the place of the one that has rested longest. To put them all out, pause.
 
 It belongs with [Whoosh](https://github.com/trovster/whoosh) and [Crumple Zone](https://github.com/trovster/crumple-zone): the same school, after hours.
 

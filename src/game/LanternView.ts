@@ -10,8 +10,6 @@ import { PAPERS, texture } from './Papers.ts'
 import type { PaperId } from './Papers.ts'
 import { Solid } from './Solid.ts'
 
-/** Seconds from a flat sheet to a lit lantern. */
-export const BUILD = 4.4
 /** How much a sheet glows before it's built, to show the colour of its light. */
 const FAINT = 0.3
 
