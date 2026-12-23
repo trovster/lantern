@@ -1,10 +1,11 @@
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DoubleSide, Group, HemisphereLight, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial,
-  MeshLambertMaterial, PlaneGeometry, PointLight, SRGBColorSpace, Sprite, SpriteMaterial,
+  MeshLambertMaterial, PlaneGeometry, PointLight, RepeatWrapping, SRGBColorSpace, Sprite, SpriteMaterial,
 } from 'three'
 import { HALL, LINTEL, SILL, SOLIDS, START, WINDOWS } from '../sim/Hall.ts'
 import { MOST } from '../sim/Lantern.ts'
 import { mulberry32, smooth } from '../sim/Noise.ts'
+import { SHEET } from '../sim/Shapes.ts'
 import type { Vec } from '../sim/Shapes.ts'
 import { soft } from './LanternView.ts'
 import { PAPERS } from './Papers.ts'
@@ -157,6 +158,31 @@ function mat() {
   return top
 }
 
+/** What's behind the first sheet: the same mat, in line with the real one but as far as you can see, and the sheet's shadow. */
+function flat() {
+  const canvas = document.createElement('canvas'), pen = canvas.getContext('2d')!, root = new Group(), dots = 1024 / 5
+  canvas.width = canvas.height = 1024
+  pen.fillStyle = SKY; pen.fillRect(0, 0, 1024, 1024)
+  for (let i = 0; i < 25; i++) {
+    const strong = i % 5 === 2, at = (i + 0.5) * dots / 5
+    pen.strokeStyle = `rgb(214 204 255 / ${strong ? 0.42 : 0.15})`; pen.lineWidth = strong ? 5 : 2.5
+    pen.beginPath(); pen.moveTo(at, 0); pen.lineTo(at, 1024); pen.moveTo(0, at); pen.lineTo(1024, at); pen.stroke()
+  }
+  const map = new CanvasTexture(canvas)
+  map.colorSpace = SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = RepeatWrapping; map.repeat.set(28, 28)
+  const dark = document.createElement('canvas'), brush = dark.getContext('2d')!, spread = 1.06
+  dark.width = 256; dark.height = 192
+  brush.shadowBlur = 7; brush.shadowColor = '#000'; brush.shadowOffsetX = 256
+  brush.fillRect(128 - 128 / spread - 256, 96 - 96 / spread, 256 / spread, 192 / spread)
+  const layer = (wide: number, high: number, y: number, map: CanvasTexture, opacity: number) => {
+    const mesh = new Mesh(new PlaneGeometry(wide, high).rotateX(-Math.PI / 2), new MeshBasicMaterial({ map, transparent: true, depthWrite: false, opacity }))
+    mesh.position.set(START.x, y, START.z); mesh.userData.opacity = opacity; mesh.renderOrder = y
+    root.add(mesh)
+  }
+  layer(14, 14, 0.012, map, 1); layer(SHEET.wide * spread, SHEET.high * spread, 0.015, new CanvasTexture(dark), 0.55)
+  return root
+}
+
 /** Strings of flags between the beams, which stir when something warm goes by. */
 class Bunting {
   readonly root = new Group()
@@ -205,6 +231,7 @@ export interface Glow { at: { x: number; y: number; z: number }; colour: Color; 
 export class HallView {
   readonly root = new Group()
   private bunting = new Bunting()
+  private flat = flat()
   // All of them from the start, turned down: a change in how many there are makes three.js rebuild its shaders, and the game would stutter.
   // ponytail: every light is worked out for every pixel. If phones struggle, paint the corner lamps onto the walls, then lower MOST.
   private lights = Array.from({ length: MOST }, () => new PointLight('#fff', 0, 0, 1.8))
@@ -218,13 +245,18 @@ export class HallView {
       light.position.set(x, 1.75, z); halo.position.set(x, 1.62, z); halo.scale.setScalar(1.3)
       this.root.add(light, halo)
     }
-    this.root.add(structure().mesh(), props().mesh(), floor().mesh(), corner.mesh(), shades.mesh(new MeshBasicMaterial({ vertexColors: true })), outside(), mat(), this.bunting.root, ...this.lights, new HemisphereLight('#8a83e0', '#94627f', 0.85))
+    this.root.add(structure().mesh(), props().mesh(), floor().mesh(), corner.mesh(), shades.mesh(new MeshBasicMaterial({ vertexColors: true })), outside(), mat(), this.flat, this.bunting.root, ...this.lights, new HemisphereLight('#8a83e0', '#94627f', 0.85))
     // A little warmth on the sills, from the last of the sun.
     for (const { from, to } of WINDOWS) {
       const s = new Sprite(new SpriteMaterial({ map: soft(), color: '#ff8a66', blending: AdditiveBlending, transparent: true, opacity: 0.13, depthWrite: false }))
       s.position.set((from + to) / 2, (SILL + LINTEL) / 2, -Z + 0.3); s.scale.set(3.6, 4.6, 1)
       this.root.add(s)
     }
+  }
+  /** Covers the hall with a plain mat: 1 is all you can see, and 0 is gone. */
+  cover(k: number) {
+    this.flat.visible = k > 0
+    for (const { material, userData } of this.flat.children as Mesh<PlaneGeometry, MeshBasicMaterial>[]) material.opacity = k * userData.opacity
   }
   /** Lights the hall with whatever is glowing, and stirs the bunting above it. */
   shine(glows: Glow[], time: number, dt: number, calm: boolean) {

@@ -4,7 +4,7 @@ import {
 import type { WebGLRenderer } from 'three'
 import { FOOT } from '../sim/Lantern.ts'
 import { clamp, lerp, smooth } from '../sim/Noise.ts'
-import { corners, SHAPES, SHAPE_IDS } from '../sim/Shapes.ts'
+import { corners, folds, SHAPES, SHAPE_IDS, SHEET } from '../sim/Shapes.ts'
 import type { Shape, ShapeId, Vec } from '../sim/Shapes.ts'
 import { PAPERS, texture } from './Papers.ts'
 import type { PaperId } from './Papers.ts'
@@ -14,8 +14,6 @@ import { Solid } from './Solid.ts'
 export const BUILD = 4.4
 /** How much a sheet glows before it's built, to show the colour of its light. */
 const FAINT = 0.3
-/** The share of a sheet's height that fits on a lantern without stretching it. */
-const CROP = 0.72
 
 const inkOf = (id: PaperId) => { const paper = PAPERS[id]; return 'ink' in paper ? paper.ink : undefined }
 /** The colour a paper gives its light, about as bright whichever it is. White paper gives a warm white. */
@@ -24,13 +22,13 @@ export function lightOf(id: PaperId) {
   return colour.multiplyScalar(Math.sqrt(0.55 / (0.2126 * r + 0.7152 * g + 0.0722 * b)))
 }
 
-/** Paper that shows its own colour in the dark, by `bright`. As `glow` goes up it turns palest near the bottom, where the light is, and the print shows against it. */
-function paper(id: PaperId, glow: { value: number }, bright: { value: number }) {
+/** Paper that shows its own colour in the dark, by `bright`, and its folds, by `fold`. As `glow` goes up it turns palest near the bottom, where the light is, and the print shows against it. */
+function paper(id: PaperId, glow: { value: number }, bright: { value: number }, fold: { value: number }) {
   const material = new MeshLambertMaterial({ map: texture(id), vertexColors: true, flatShading: true, side: DoubleSide })
   material.onBeforeCompile = shader => {
-    shader.uniforms.uGlow = glow; shader.uniforms.uBright = bright
+    shader.uniforms.uGlow = glow; shader.uniforms.uBright = bright; shader.uniforms.uFold = fold
     shader.vertexShader = shader.vertexShader.replace('void main() {', 'attribute float aLow;\nvarying float vLow;\nvoid main() {\nvLow = aLow;')
-    shader.fragmentShader = shader.fragmentShader.replace('void main() {', 'uniform float uGlow;\nuniform float uBright;\nvarying float vLow;\nvoid main() {').replace('#include <emissivemap_fragment>', `
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', 'uniform float uGlow;\nuniform float uBright;\nuniform float uFold;\nvarying float vLow;\nvoid main() {').replace('#include <color_fragment>', 'diffuseColor.rgb *= mix( vec3( 1.0 ), vColor.rgb, uFold );').replace('#include <emissivemap_fragment>', `
       vec3 sheet = diffuseColor.rgb;
       totalEmissiveRadiance = uBright * ( mix( sheet, vec3( 1.0, 0.86, 0.6 ) * ( 0.3 + 0.7 * max( sheet.r, max( sheet.g, sheet.b ) ) ), 0.62 * uGlow * vLow * vLow ) * ( 1.0 + uGlow * ( 0.4 * vLow - 0.2 ) ) );
       diffuseColor.rgb *= 1.0 - 0.85 * uBright;`)
@@ -59,6 +57,7 @@ export class LanternView {
   /** 0 out to 1 lit. */
   readonly glow = { value: 0 }
   private bright = { value: 1 }
+  private fold = { value: 1 }
   /** Rises when you touch it or choose it, and dies away. */
   pulse = 0
   /** Leaning, which follows how it moves. */
@@ -71,26 +70,28 @@ export class LanternView {
 
   constructor(shape: ShapeId, id: PaperId) {
     this.shape = shape; this.paper = id; this.light = lightOf(id)
-    const { sides, rings, handle: [half, top], turned }: Shape = SHAPES[shape], count = sides * (rings.length - 1) * 6, uv: number[] = [], paint: number[] = [], low: number[] = []
-    for (let j = 0; j + 1 < rings.length; j++) for (let i = 0; i < sides; i++) for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] as const) {
-      uv.push((i + a) / sides * 2, 1 - CROP * (1 - (j + b) / (rings.length - 1)))
+    const design: Shape = SHAPES[shape], { sides, rings, handle, turned } = design, rows = folds(design), count = sides * (rows.length - 1) * 6, uv: number[] = [], paint: number[] = [], low: number[] = []
+    for (let j = 0; j + 1 < rows.length; j++) for (let i = 0; i < sides; i++) for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] as const) {
+      uv.push((i + a) / sides, rows[j + b]![2] / SHEET.high)
       // Every second panel is a little darker, so the folds show even when it glows.
       paint.push(...Array<number>(3).fill(i % 2 ? 0.84 : 1))
       // On its side, the middle of a star is nearest the light.
-      low.push(turned ? (j + b === 1 ? 0.25 : 1) : 1 - (j + b) / (rings.length - 1))
+      low.push(turned ? (j + b === 2 ? 0.25 : 1) : 1 - clamp((j + b - 1) / (rings.length - 1), 0, 1))
     }
     this.geometry.setAttribute('position', new BufferAttribute(new Float32Array(count * 3), 3))
     // The shading comes from the triangles, but the shader still wants these.
     this.geometry.setAttribute('normal', new BufferAttribute(new Float32Array(count * 3).fill(0.577), 3))
     this.geometry.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2)); this.geometry.setAttribute('color', new BufferAttribute(new Float32Array(paint), 3)); this.geometry.setAttribute('aLow', new BufferAttribute(new Float32Array(low), 1))
-    this.material = paper(id, this.glow, this.bright)
+    this.material = paper(id, this.glow, this.bright, this.fold)
     const sheet = new Mesh(this.geometry, this.material)
     sheet.frustumCulled = false
 
     // A strip of paper for a handle, and a hoop at each end to keep it open.
     const s = new Solid(), ink = inkOf(id) ?? '#c98d54', dark = `#${new Color(ink).multiplyScalar(0.42).getHexString()}`
-    const arch = (k: number): Vec => { const a = k / 8 * Math.PI; return [-Math.cos(a) * half, top + Math.sin(a) * 0.12 - 0.005, 0] }
-    for (let k = 0; k < 8; k++) s.bar(arch(k), arch(k + 1), 0.016, ink)
+    if (handle) {
+      const arch = (k: number): Vec => { const a = k / 8 * Math.PI; return [-Math.cos(a) * handle[0], handle[1] + Math.sin(a) * 0.12 - 0.005, 0] }
+      for (let k = 0; k < 8; k++) s.bar(arch(k), arch(k + 1), 0.016, ink)
+    }
     if (!turned) for (const [r, y] of [rings[0]!, rings.at(-1)!]) for (let i = 0; i < sides; i++) {
       const p = (k: number): Vec => { const a = (k - sides / 2) / sides * Math.PI * 2; return [Math.sin(a) * (r + 0.004), y, Math.cos(a) * (r + 0.004)] }
       s.bar(p(i), p(i + 1), 0.018, dark)
@@ -102,20 +103,20 @@ export class LanternView {
     this.build(0)
   }
 
-  /** Shows it part way through being built: 0 a flat sheet floating just above the mat, 1 lit and standing on the floor. */
-  build(t: number, time = 0) {
+  /** Shows it part way through being built: 0 a sheet floating just above the mat, or lying on it as `flat` goes up to 1, and 1 lit and standing on the floor. */
+  build(t: number, time = 0, flat = 0) {
     const shape = SHAPES[this.shape], form = smooth(0.5, 0.74, t), pop = form + Math.sin(form * Math.PI) * 0.07 * smooth(0.6, 0.74, t)
-    const grid = corners(shape, { up: lerp(0.64, 1, smooth(0.03, 0.26, t)), roll: lerp(0.07, 1, smooth(0.08, 0.52, t)), form: pop }), position = this.geometry.attributes.position as BufferAttribute
+    const grid = corners(shape, { up: lerp(0.64 * (1 - flat), 1, smooth(0.03, 0.26, t)), roll: lerp(0.07 * (1 - flat), 1, smooth(0.08, 0.52, t)), form: pop }), position = this.geometry.attributes.position as BufferAttribute
     let n = 0, foot = Infinity
     for (let j = 0; j + 1 < grid.length; j++) for (let i = 0; i < shape.sides; i++) for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] as const) position.setXYZ(n++, ...grid[j + b]![i + a]!)
     for (const ring of grid) for (const p of ring) foot = Math.min(foot, p[1])
     position.needsUpdate = true
     // Whatever it looks like, it ends up standing on the floor.
-    this.body.position.y = -FOOT - foot + (0.24 + 0.025 * Math.sin(time * 1.3)) * (1 - smooth(0.55, 0.85, t))
+    this.body.position.y = -FOOT - foot + lerp(0.24 + 0.025 * Math.sin(time * 1.3), 0.02, flat) * (1 - smooth(0.55, 0.85, t))
     const done = smooth(0.72, 0.84, t)
     this.trim.visible = done > 0
     this.trim.scale.set(1, lerp(0.86, 1, done), 1)
-    this.glow.value = lerp(FAINT, 1, smooth(0.86, 1, t)); this.bright.value = lerp(0.62, 1, this.glow.value)
+    this.glow.value = lerp(FAINT * (1 - flat), 1, smooth(0.86, 1, t)); this.bright.value = lerp(lerp(0.62, 1, this.glow.value), 1, flat); this.fold.value = 1 - flat
   }
   /** Leans the way it's going and rocks as it falls. Call it every frame. */
   move(at: { x: number; y: number; z: number; turn: number }, going: { u: number; w: number; falling: number; resting: boolean }, time: number, dt: number) {

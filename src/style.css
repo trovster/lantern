@@ -61,7 +61,7 @@ label:has(:focus-visible) { outline: 3px solid var(--cream); outline-offset: 2px
 .go button { padding: 0 8px; }
 
 /* So the title is easy to read over the sunset. */
-@media (orientation: portrait) { .make { background: linear-gradient(rgb(38 28 84 / 0.78), rgb(38 28 84 / 0.5) 14%, transparent 30%); } }
+@media (orientation: portrait) { #app:not(.flat) .make { background: linear-gradient(rgb(38 28 84 / 0.78), rgb(38 28 84 / 0.5) 14%, transparent 30%); } }
 
 /* Short portrait phones need the height for the paper. */
 @media (orientation: portrait) and (max-height: 720px) {

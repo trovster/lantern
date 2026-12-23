@@ -14,6 +14,8 @@ export interface Actions {
   /** An arrow key: right and away from you are positive. */
   push(x: number, away: number): void
   next(): void
+  /** The space bar: whatever the main button does. */
+  go(): void
   pause(): void
   mute(): void
   photo(): void
@@ -28,16 +30,14 @@ export class Input {
 
   /** `surface` holds the canvas and the switches that make iPhones tick, so it has to be their parent. */
   constructor(surface: HTMLElement, act: Actions) {
-    const options = { signal: this.controller.signal }, once = { KeyP: act.pause, Escape: act.pause, KeyM: act.mute, KeyC: act.photo, KeyN: act.add } as Record<string, () => void>
+    const options = { signal: this.controller.signal }, once = { KeyP: act.pause, Escape: act.pause, KeyM: act.mute, KeyC: act.photo, KeyN: act.add, KeyE: act.next } as Record<string, () => void>
     addEventListener('keydown', e => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (once[e.code]) { if (!e.repeat) once[e.code]!() }
-      // The arrows and the space bar already work the choices and whichever button has the focus.
-      else if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement && e.code === 'Space')) {
-        if (TURN[e.code]) this.keys.add(e.code)
-        else if (ARROWS[e.code]) { e.preventDefault(); if (!e.repeat) act.push(...ARROWS[e.code]!) }
-        else if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) act.next() }
-      }
+      else if (TURN[e.code]) this.keys.add(e.code)
+      // The space bar already works whichever button has the focus, and the arrows work the choices.
+      else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); if (!e.repeat) act.go() }
+      else if (ARROWS[e.code] && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); if (!e.repeat) act.push(...ARROWS[e.code]!) }
     }, options)
     addEventListener('keyup', e => this.keys.delete(e.code), options)
     addEventListener('blur', () => this.drop(), options)

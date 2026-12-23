@@ -27,6 +27,8 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const FIRST = 2.3
 /** Seconds for the camera to move between scenes. */
 const MOVE = 1.6
+/** Seconds for the first sheet's mat to give way to the hall. */
+const REVEAL = 1.2
 /** Seconds before the buttons fade. */
 const QUIET = 3
 /** The smallest area you can tap, in pixels from the middle of a lantern. */
@@ -58,6 +60,8 @@ export class Game {
 
   /** Seconds since the building began. */
   private built = 0
+  /** How flat everything is: 1 is the first sheet seen from above, on nothing but a mat, and 0 is the hall. */
+  private flat = 0
   private leaving: { view: LanternView; time: number }[] = []
   /** The lantern under your finger, and where on it: from -1 to 1 each way. */
   private under?: { lantern: Lantern; x: number }
@@ -100,7 +104,11 @@ export class Game {
     this.shape = options.shape ?? kept.shape ?? 'barrel'; this.paper = options.paper ?? kept.paper ?? 'orange'
     this.choices()
 
-    const { signal } = this.controller, on = (id: string, act: () => void) => byId(id).addEventListener('click', () => { this.wake(); act() }, { signal })
+    const { signal } = this.controller, on = (id: string, act: () => void) => byId(id).addEventListener('click', e => {
+      // Or the space bar would press it again.
+      if (e.detail) byId(id).blur()
+      this.wake(); act()
+    }, { signal })
     byId('choose').addEventListener('submit', e => { e.preventDefault(); this.wake(); this.build() }, { signal })
     on('back', () => this.back()); on('add', () => this.make()); on('pause', () => this.pause()); on('resume', () => this.pause()); on('out', () => this.allOut())
     on('mute', () => this.mute()); on('photo', () => this.photo())
@@ -112,6 +120,7 @@ export class Game {
       drag: (x, y) => { this.under = undefined; this.turn(x, y) },
       push: (x, away) => { const l = this.chosen ?? this.play.lanterns.at(-1); this.wake(); if (this.state === 'playing' && l) this.push(l, x, away) },
       next: () => this.next(),
+      go: () => { this.wake(); if (this.state === 'making') this.build(); else if (this.state === 'paused') this.pause(); else this.make() },
       pause: () => { if (this.state === 'making') this.back(); else this.pause() }, mute: () => this.mute(), photo: () => { if (this.state === 'playing' || this.state === 'paused') this.photo() },
       add: () => { if (this.state === 'playing' || this.state === 'paused') this.make() },
     })
@@ -129,7 +138,7 @@ export class Game {
 
     const sizer = new ResizeObserver(() => { this.resize(); if (this.state === 'paused') this.draw(0) })
     sizer.observe(canvas); signal.addEventListener('abort', () => sizer.disconnect())
-    if (options.lanterns) this.fill(options.lanterns); else this.lay()
+    if (options.lanterns) this.fill(options.lanterns); else { this.lay(); this.flat = 1 }
     this.go(options.lanterns ? 'playing' : 'making')
     this.resize()
     this.last = performance.now()
@@ -154,7 +163,7 @@ export class Game {
         // A corner of the real thing.
         const crop = document.createElement('canvas'), size = id === 'news' ? 420 : 190
         crop.width = 96; crop.height = 96
-        crop.getContext('2d')!.drawImage(sheet(id), id === 'news' ? 60 : id === 'lined' ? 70 : 10, id === 'news' ? 190 : 110, size, size, 0, 0, 96, 96)
+        crop.getContext('2d')!.drawImage(sheet(id), id === 'news' ? 245 : id === 'lined' ? 70 : 10, id === 'news' ? 180 : 110, size, size, 0, 0, 96, 96)
         swatch.style.backgroundImage = `url(${crop.toDataURL()})`
       }
       papers.append(option('paper', id, paper.name, id === this.paper, swatch))
@@ -171,6 +180,8 @@ export class Game {
     byId('about').textContent = `${SHAPES[this.shape].about}.`
     try { localStorage.setItem(KEY, `${this.shape},${this.paper}`) } catch { /* Storage may be disabled. */ }
   }
+  /** Whether it's the first lantern, or the first since they were all put out. */
+  private get first() { return this.state === 'making' && !this.play.lanterns.length }
   /** Back to the paper and the shapes. The lanterns that are lit stay lit. */
   private make() {
     if (this.state === 'making' || this.state === 'building') return
@@ -178,6 +189,7 @@ export class Game {
     byId('back').hidden = !this.play.lanterns.length
     this.lay()
     this.go('making', true)
+    this.root.querySelector<HTMLElement>('.papers :checked')!.focus({ preventScroll: true }) // For the arrow keys.
   }
   /** Changes your mind about another one. */
   private back() {
@@ -195,7 +207,7 @@ export class Game {
   }
   private building(dt: number) {
     const before = this.built / BUILD, now = Math.min(1, (this.built += dt) / BUILD), at = (t: number) => before < t && now >= t
-    this.making!.build(now, this.calm.matches ? 0 : this.clock)
+    this.making!.build(now, this.calm.matches ? 0 : this.clock, smooth(0, 1, this.flat))
     if (at(0.52)) this.sound?.form()
     if (at(0.74)) this.sound?.crease()
     if (at(0.88)) { this.sound?.lit(this.shape); this.making!.pulse = 1 }
@@ -266,7 +278,7 @@ export class Game {
   // Everything around the game
 
   private go(state: State, travel = false) {
-    this.state = state; this.root.dataset.state = state
+    this.state = state; this.root.dataset.state = state; this.root.classList.toggle('flat', this.first)
     if (travel && this.shot) { this.from = { ...this.shot, eye: this.shot.eye.clone(), at: this.shot.at.clone() }; this.moving = 0 }
     this.quiet = 0
     this.space()
@@ -311,7 +323,7 @@ export class Game {
       else if (!done.pushes) text = `${tap} the lantern to push it`
       else if (done.pushes < 3) text = `${tap} its left side and it goes right`
       else if (done.looked < 80) text = 'Drag to look round'
-      else if (play.lanterns.length < 2) text = 'Press + to light another'
+      else if (play.lanterns.length < 2) text = this.coarse ? 'Tap + to light another' : 'Press Space to light another'
     }
     const hint = byId('hint')
     if (text && hint.textContent !== text) hint.textContent = text
@@ -379,13 +391,15 @@ export class Game {
       const pictures = portraits(this.renderer, this.paper), images = this.root.querySelectorAll<HTMLImageElement>('.designs img')
       SHAPE_IDS.forEach((id, i) => { images[i]!.src = pictures[id] })
     }
+    this.flat = clamp(this.flat + (this.first ? dt : -dt) / REVEAL, 0, 1)
+    this.hall.cover(smooth(0, 1, this.flat))
     // The lanterns, and the light they give.
     const glows: Glow[] = [], glow = (view: LanternView) => { if (view.glow.value > 0.01) glows.push({ at: view.root.position, colour: view.light, power: view.glow.value }) }
     for (const [l, view] of this.views) {
       view.move(play.between(l, t), { u: l.u, w: l.w, falling: l.state === 'falling' ? l.since : 0, resting: l.state === 'resting' }, this.clock, dt)
       view.shine(); glow(view)
     }
-    if (this.making) { if (this.state === 'making') this.making.build(0, this.calm.matches ? 0 : this.clock); this.making.pulse *= Math.exp(-3.2 * dt); this.making.shine(); glow(this.making) }
+    if (this.making) { if (this.state === 'making') this.making.build(0, this.calm.matches ? 0 : this.clock, smooth(0, 1, this.flat)); this.making.pulse *= Math.exp(-3.2 * dt); this.making.shine(); glow(this.making) }
     for (const out of this.leaving) {
       const { view } = out, left = 1 - (out.time += dt) / LEAVE
       view.fade(left); view.shine(); glow(view)
@@ -411,12 +425,19 @@ export class Game {
     if (!this.shown) { this.shown = true; window.loaded(1); byId('splash').classList.add('gone') }
   }
 
-  /** In front of the sheet, with the hall behind it. */
+  /** In front of the sheet, with the hall behind it, or straight above the first one. */
   private over(): Shot {
-    const { free } = this, fov = 50, up = this.state === 'building' ? smooth(0, 0.7, this.built / BUILD) : 0, tilt = lerp(0.2, 0.14, up)
-    const each = Math.max(SHEET.wide * lerp(free.wide > free.high ? 1.7 : 1.3, 0.95, up) / free.wide, lerp(1.1, 1.3, up) / free.high), back = Math.min(4.2, each * this.height / 2 / Math.tan(fov * Math.PI / 360))
-    const at = new Vector3(START.x, lerp(0.5, 0.36, up), START.z), a = 1.95
-    return { eye: new Vector3(Math.cos(a) * Math.cos(tilt), Math.sin(tilt), Math.sin(a) * Math.cos(tilt)).multiplyScalar(back).add(at), at, fov, dx: free.x + free.wide / 2 - this.width / 2, dy: free.y + free.high / 2 - this.height / 2 }
+    const { free } = this, dx = free.x + free.wide / 2 - this.width / 2, dy = free.y + free.high / 2 - this.height / 2
+    if (this.first) {
+      // Always from the same height, below the rafters, so it zooms instead.
+      const at = new Vector3(START.x, 0, START.z), high = 4, tall = Math.max(SHEET.wide * 1.16 / free.wide, SHEET.high * 1.16 / free.high) * this.height
+      return { eye: new Vector3(0, high, 0.3).add(at), at, fov: Math.atan(tall / 2 / high) * 360 / Math.PI, dx, dy }
+    }
+    // A sheet standing up is twice as tall as the lantern it becomes.
+    const fov = 50, building = this.state === 'building', up = building ? smooth(0.4, 0.76, this.built / BUILD) : 0, tilt = lerp(0.2, 0.14, up)
+    const each = Math.max(SHEET.wide * lerp(free.wide > free.high ? 1.7 : 1.3, 0.95, up) / free.wide, (building ? lerp(1.5, 1.3, up) : 1.1) / free.high), back = Math.min(4.2, each * this.height / 2 / Math.tan(fov * Math.PI / 360))
+    const at = new Vector3(START.x, building ? lerp(0.64, 0.36, up) : 0.5, START.z), a = 1.95
+    return { eye: new Vector3(Math.cos(a) * Math.cos(tilt), Math.sin(tilt), Math.sin(a) * Math.cos(tilt)).multiplyScalar(back).add(at), at, fov, dx, dy }
   }
   /** Standing in the hall, looking across it. It turns to keep the lantern you last touched in the picture. */
   private inside(dt: number): Shot {
