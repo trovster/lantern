@@ -110,10 +110,10 @@ export class Game {
       this.wake(); act()
     }, { signal })
     byId('choose').addEventListener('submit', e => { e.preventDefault(); this.wake(); this.build() }, { signal })
-    on('back', () => this.back()); on('add', () => this.make()); on('pause', () => this.pause()); on('resume', () => this.pause()); on('out', () => this.allOut())
+    on('back', () => this.back()); on('add', () => this.make()); on('next', () => this.next()); on('pause', () => this.pause()); on('resume', () => this.pause()); on('out', () => this.allOut())
     on('mute', () => this.mute()); on('photo', () => this.photo())
     this.haptics = new Haptics(surface)
-    for (const id of ['add', 'pause', 'photo', 'mute', 'back', 'resume', 'out']) this.haptics.button(byId(id))
+    for (const id of ['add', 'next', 'pause', 'photo', 'mute', 'back', 'resume', 'out']) this.haptics.button(byId(id))
     this.input = new Input(surface, {
       press: at => { this.wake(); this.under = this.state === 'playing' ? this.pick(at) : undefined },
       tap: () => { if (this.under) this.push(this.under.lantern, -this.under.x, Math.sqrt(1 - this.under.x ** 2)); this.under = undefined },
@@ -281,6 +281,7 @@ export class Game {
     this.state = state; this.root.dataset.state = state; this.root.classList.toggle('flat', this.first)
     if (travel && this.shot) { this.from = { ...this.shot, eye: this.shot.eye.clone(), at: this.shot.at.clone() }; this.moving = 0 }
     this.quiet = 0
+    byId('next').hidden = this.play.lanterns.length < 2
     this.space()
     this.hint()
     this.stayAwake()

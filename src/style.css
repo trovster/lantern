@@ -113,7 +113,7 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0 0.4em; border: 1px sol
 #add { background: var(--go); color: var(--ink); }
 #add:hover { background: #ffc87f; }
 #add svg { stroke-width: 2.6; }
-[data-state='making'] .game, [data-state='building'] .game, [data-state='paused'] #pause, [data-state='failed'] :is(.make, .buttons, .foot), [hidden] { display: none; }
+[data-state='making'] .game, [data-state='building'] .game, [data-state='paused'] :is(#next, #pause), [data-state='failed'] :is(.make, .buttons, .foot), [hidden] { display: none !important; }
 #mute[aria-pressed='true'] .on, #mute[aria-pressed='false'] .off { display: none; }
 
 .flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #fff; transition: opacity 0.5s; }

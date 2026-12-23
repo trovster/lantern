@@ -15,7 +15,7 @@ A lantern goes away from where you touch it, so tap its left side and it goes ri
 | Push a lantern | Tap it | Click it | Arrow keys |
 | Look round the hall | Drag | Drag | A / D |
 | Light another | The + button | The + button | Space or N |
-| Choose which one the arrows push | | | E |
+| Switch to the next lantern | The two arrows | The two arrows | E |
 | Pause / take a screenshot | Buttons, top right | Buttons, top right | P or Escape / C |
 | Mute | Button, top left | Button, top left | M |
 
