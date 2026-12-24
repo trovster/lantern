@@ -43,7 +43,8 @@ const STORIES = [
   'The bunting has been up since the summer fair and is said to be enjoying the company. Nobody can remember who has the ladder.',
   'Outlook: dusk, all evening, with warm patches near the lanterns. Visibility improving. Chance of another lantern, one hundred per cent.',
 ]
-function news(pen: Pen) {
+function news(pen: Pen, wide: number) {
+  const portrait = wide < WIDE
   const serif = 'Georgia, "Times New Roman", serif', ink = '#3d3a36', random = mulberry32(4)
   const text = (words: string, x: number, y: number, size: number, style = '') => { pen.font = `${style} ${size}px ${serif}`; pen.fillText(words, x, y) }
   /** Fills a column with stories, and returns nothing: it stops at the bottom. */
@@ -62,45 +63,59 @@ function news(pen: Pen) {
     }
   }
   pen.fillStyle = ink; pen.textAlign = 'center'
-  text('The Daily Glow', WIDE / 2, 21, 20, 'bold')
-  line(pen, 10, 26, WIDE - 10, 26, ink, 0.6); line(pen, 10, 32, WIDE - 10, 32, ink, 0.3)
-  text('Dusk edition  ·  Free to anyone who can light it', WIDE / 2, 30.3, 2.8, 'italic')
+  text('The Daily Glow', wide / 2, 21, portrait ? 19 : 20, 'bold')
+  line(pen, 10, 26, wide - 10, 26, ink, 0.6); line(pen, 10, 32, wide - 10, 32, ink, 0.3)
+  text('Dusk edition  ·  Free to anyone who can light it', wide / 2, 30.3, 2.8, 'italic')
   // From here down to the weather is what shows on a lantern.
-  text('Lantern refuses to land', WIDE / 2, 51, 18, 'bold')
-  text('“It’s in no hurry,” says hall', WIDE / 2, 60, 6.5, 'italic')
+  text('Lantern refuses to land', wide / 2, 51, portrait ? 15 : 18, 'bold')
+  text('“It’s in no hurry,” says hall', wide / 2, 60, 6.5, 'italic')
   // A picture made of dots: a lantern, glowing in the dark.
-  const left = WIDE / 2 - 61, right = left + 122, top = 67, bottom = 147
+  const left = portrait ? 10 : wide / 2 - 61, right = left + 122, top = 67, bottom = 147
   for (let y = top; y < bottom; y += 1.5) for (let x = left + (Math.round(y / 1.5) % 2) * 0.75; x < right; x += 1.5) {
     const u = Math.abs(x - left - 61), v = y - top - 40, half = 25 - Math.max(0, Math.abs(v) - 8) * 0.62, body = Math.abs(v) < 28 && u < half
     const fold = body && (Math.abs(u - half * 0.36) < 0.9 || Math.abs(Math.abs(v) - 9) < 0.8), away = Math.hypot(u, v)
     const tone = fold ? 0.5 : body ? 0.03 + Math.max(0, -v) * 0.006 : Math.min(0.92, 0.25 + away * 0.011)
     pen.beginPath(); pen.arc(x, y, 0.82 * Math.sqrt(tone), 0, 7); pen.fill()
   }
+  if (portrait) {
+    column(138, 70, 147, 60)
+    for (let i = 0; i < 3; i++) column(10 + i * 65, 156, 218, 60)
+    line(pen, 10, 222, wide - 10, 222, ink, 0.4)
+    pen.textAlign = 'left'
+    text('Weather: cool, with a nice glow', 10, 231, 7.5, 'bold')
+    for (let i = 0; i < 3; i++) column(10 + i * 65, 238, 290, 60)
+    return
+  }
   for (const x of [10, 49, 215, 254]) column(x, 70, 147, 33)
-  line(pen, 10, 152, WIDE - 10, 152, ink, 0.4)
+  line(pen, 10, 152, wide - 10, 152, ink, 0.4)
   pen.textAlign = 'left'
   text('Weather: cool, with a nice glow', 10, 161, 7.5, 'bold')
   for (let i = 0; i < 5; i++) column(10 + i * 56.5, 169, 203, 51)
 }
 
 /** Draws a sheet, with its top edge at the top. */
-function draw(id: PaperId) {
+function draw(id: PaperId, wide = WIDE, high = HIGH) {
   const canvas = document.createElement('canvas')
-  canvas.width = WIDE * DOTS; canvas.height = HIGH * DOTS
+  canvas.width = wide * DOTS; canvas.height = high * DOTS
   const pen = canvas.getContext('2d')!, paper = PAPERS[id]
   pen.scale(DOTS, DOTS)
   pen.fillStyle = id === 'news' ? '#e6e0d2' : 'ink' in paper ? paper.ink : WHITE
-  pen.fillRect(0, 0, WIDE, HIGH)
+  pen.fillRect(0, 0, wide, high)
   if (id === 'lined') lined(pen)
   if (id === 'graph') graph(pen)
-  if (id === 'news') news(pen)
+  if (id === 'news') news(pen, wide)
   // Faint fibres, so that plain paper isn't flat colour.
   const random = mulberry32(6)
   for (let i = 0; i < 2600; i++) {
-    const x = random() * WIDE, y = random() * HIGH, a = random() * 7, l = 0.5 + random() * 2
+    const x = random() * wide, y = random() * high, a = random() * 7, l = 0.5 + random() * 2
     line(pen, x, y, x + Math.cos(a) * l, y + Math.sin(a) * l, random() < 0.5 ? 'rgb(255 255 255 / 0.16)' : 'rgb(70 50 20 / 0.05)', 0.22)
   }
   return canvas
+}
+
+/** The website uses a portrait front page. The game needs landscape sheets for folding. */
+export function newspaper() {
+  return draw('news', HIGH, WIDE)
 }
 
 const drawn = new Map<PaperId, HTMLCanvasElement>(), maps = new Map<PaperId, CanvasTexture>()

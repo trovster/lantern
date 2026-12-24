@@ -53,51 +53,63 @@ try {
     console.log(`${file}  ${Math.round(bytes.length / 1024)} KB`)
   }
   const shot = async (options = {}) => (await send('Page.captureScreenshot', { format: 'png', ...options })).data
-  await send('Page.enable')
+  if (process.argv.includes('--newspaper')) {
+    // Use the game's flat canvas without loading its scene.
+    await open(`${URL_}src/game/Papers.ts`, 1050, 1485)
+    const webp = await run(`(async () => {
+      const { newspaper } = await import('/src/game/Papers.ts')
+      const canvas = newspaper()
+      if (canvas.width !== 1050 || canvas.height !== 1485) throw new Error('Expected a 1050 × 1485 portrait newspaper')
+      return canvas.toDataURL('image/webp', 0.94).split(',')[1]
+    })()`)
+    save('brand/newspaper.webp', webp)
+  } else {
+    await send('Page.enable')
 
-  // 1. Icons, square and full-bleed: iOS and Android cut their own corners.
-  const icon = dataUrl('image/svg+xml', read('brand/icon.svg')), logo = dataUrl('image/svg+xml', read('public/assets/ui/logo.svg'))
-  for (const [name, size] of [['favicon-32', 32], ['apple-touch-icon', 180], ['icon-192', 192], ['icon-512', 512]]) {
-    await open(dataUrl('text/html', `<body style="margin:0"><img src="${icon}" style="display:block;width:100vw">`), size, size)
-    save(`public/assets/ui/${name}.png`, await shot())
+    // 1. Icons, square and full-bleed: iOS and Android cut their own corners.
+    const icon = dataUrl('image/svg+xml', read('brand/icon.svg')), logo = dataUrl('image/svg+xml', read('public/assets/ui/logo.svg'))
+    for (const [name, size] of [['favicon-32', 32], ['apple-touch-icon', 180], ['icon-192', 192], ['icon-512', 512]]) {
+      await open(dataUrl('text/html', `<body style="margin:0"><img src="${icon}" style="display:block;width:100vw">`), size, size)
+      save(`public/assets/ui/${name}.png`, await shot())
+    }
+
+    // 2. The loading screen's logo as pixels, for the launch images: as wide as an iPhone needs it (420 px at 3x).
+    save('brand/splash.webp', (await run(`(async () => {
+      const image = new Image(); image.src = '${dataUrl('image/svg+xml', read('brand/splash.svg'))}'; await image.decode()
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1260, height: 633 })
+      canvas.getContext('2d').drawImage(image, 0, 0, 1260, 633)
+      return canvas.toDataURL('image/webp', 0.92)
+    })()`)).split(',')[1])
+
+    // 3. The social card: a few lanterns, under the bunting. Time only passes when the script says so, so it comes out the same every time.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.requestAnimationFrame = () => 0' })
+    await open(`${URL_}?lanterns=6`, 1200, 630)
+    for (let t = 0; !(await run('!!window.game')); t++) {
+      if (t > 300) throw new Error('The game did not load')
+      await sleep(100)
+    }
+    await run(`(async () => {
+      document.querySelectorAll('#app > :not(#hall), #splash').forEach(e => e.style.display = 'none')
+      game.ratio = 2; game.resize() // Twice the pixels, for smooth edges.
+      const V = game.camera.position.constructor, eye = [-3.1, 1.9, 3.4]
+      game.inside = () => ({ eye: new V(...eye), at: new V(0.2, 3.05, -1.4), fov: 52, dx: 0, dy: 0 })
+      // Red barrel, blue box, newspaper star, green barrel, graph box, yellow star. The stars face you.
+      const at = [[-1.05, 2.42, 1.3], [2.6, 4.15, -2.2], [2.1, 1.35, 0.1], [0.5, 1.5, -2.6], [3.9, 2.5, -1.6], [0.95, 3.35, 0.2]]
+      game.play.step = () => {}
+      game.play.lanterns.forEach((l, i) => { const [x, y, z] = at[i], turn = Math.atan2(eye[0] - x, eye[2] - z) + 0.25; Object.assign(l, { x, y, z, turn, u: 0, w: 0, was: { x, y, z, turn } }) })
+      for (let i = 0; i < 40; i++) game.frame(game.last + 1000 / 60)
+      const image = new Image(); image.src = '${logo}'
+      image.style.cssText = 'position:absolute;left:46px;top:136px;width:540px;filter:drop-shadow(0 3px 18px rgb(24 16 52 / 0.8))'
+      const line = Object.assign(document.createElement('p'), { textContent: 'Let there be flight.' })
+      line.style.cssText = 'position:absolute;left:46px;top:372px;width:540px;text-align:center;font-size:44px;font-weight:600;text-shadow:0 2px 16px rgb(24 16 52 / 0.9)'
+      const shade = document.createElement('div')
+      shade.style.cssText = 'position:absolute;inset:0;background:linear-gradient(90deg, rgb(38 28 84 / 0.82), rgb(38 28 84 / 0.6) 36%, transparent 58%)'
+      game.root.append(shade, image, line)
+      await image.decode()
+    })()`)
+    await sleep(300)
+    save('public/assets/img/og-image.jpg', await shot({ format: 'jpeg', quality: 88 }))
   }
-
-  // 2. The loading screen's logo as pixels, for the launch images: as wide as an iPhone needs it (420 px at 3x).
-  save('brand/splash.webp', (await run(`(async () => {
-    const image = new Image(); image.src = '${dataUrl('image/svg+xml', read('brand/splash.svg'))}'; await image.decode()
-    const canvas = Object.assign(document.createElement('canvas'), { width: 1260, height: 633 })
-    canvas.getContext('2d').drawImage(image, 0, 0, 1260, 633)
-    return canvas.toDataURL('image/webp', 0.92)
-  })()`)).split(',')[1])
-
-  // 3. The social card: a few lanterns, under the bunting. Time only passes when the script says so, so it comes out the same every time.
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.requestAnimationFrame = () => 0' })
-  await open(`${URL_}?lanterns=6`, 1200, 630)
-  for (let t = 0; !(await run('!!window.game')); t++) {
-    if (t > 300) throw new Error('The game did not load')
-    await sleep(100)
-  }
-  await run(`(async () => {
-    document.querySelectorAll('#app > :not(#hall), #splash').forEach(e => e.style.display = 'none')
-    game.ratio = 2; game.resize() // Twice the pixels, for smooth edges.
-    const V = game.camera.position.constructor, eye = [-3.1, 1.9, 3.4]
-    game.inside = () => ({ eye: new V(...eye), at: new V(0.2, 3.05, -1.4), fov: 52, dx: 0, dy: 0 })
-    // Red barrel, blue box, newspaper star, green barrel, graph box, yellow star. The stars face you.
-    const at = [[-1.05, 2.42, 1.3], [2.6, 4.15, -2.2], [2.1, 1.35, 0.1], [0.5, 1.5, -2.6], [3.9, 2.5, -1.6], [0.95, 3.35, 0.2]]
-    game.play.step = () => {}
-    game.play.lanterns.forEach((l, i) => { const [x, y, z] = at[i], turn = Math.atan2(eye[0] - x, eye[2] - z) + 0.25; Object.assign(l, { x, y, z, turn, u: 0, w: 0, was: { x, y, z, turn } }) })
-    for (let i = 0; i < 40; i++) game.frame(game.last + 1000 / 60)
-    const image = new Image(); image.src = '${logo}'
-    image.style.cssText = 'position:absolute;left:46px;top:136px;width:540px;filter:drop-shadow(0 3px 18px rgb(24 16 52 / 0.8))'
-    const line = Object.assign(document.createElement('p'), { textContent: 'Let there be flight.' })
-    line.style.cssText = 'position:absolute;left:46px;top:372px;width:540px;text-align:center;font-size:44px;font-weight:600;text-shadow:0 2px 16px rgb(24 16 52 / 0.9)'
-    const shade = document.createElement('div')
-    shade.style.cssText = 'position:absolute;inset:0;background:linear-gradient(90deg, rgb(38 28 84 / 0.82), rgb(38 28 84 / 0.6) 36%, transparent 58%)'
-    game.root.append(shade, image, line)
-    await image.decode()
-  })()`)
-  await sleep(300)
-  save('public/assets/img/og-image.jpg', await shot({ format: 'jpeg', quality: 88 }))
   ws.close()
 } finally {
   chrome?.kill('SIGKILL')
